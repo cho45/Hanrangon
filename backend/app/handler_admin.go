@@ -10,10 +10,12 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/cho45/hanrangon/backend/formatter"
@@ -122,11 +124,33 @@ func (app *AppImpl) HandleAdminIndex(c echo.Context) error {
 	return app.templates.RenderWithLayout(c, "admin/layout.html", "admin/index.html", data)
 }
 
-func (app *AppImpl) HandleLogin(c echo.Context) error {
-	returnPath := c.QueryParam("return")
-	if returnPath == "" {
-		returnPath = "/"
+func sanitizeReturnPath(raw string) string {
+	if raw == "" {
+		return "/"
 	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] < 0x20 || raw[i] == 0x7f || raw[i] == '\\' {
+			return "/"
+		}
+	}
+	if !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") {
+		return "/"
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "/"
+	}
+	if u.Scheme != "" || u.Host != "" || u.Opaque != "" || u.User != nil {
+		return "/"
+	}
+	if !strings.HasPrefix(u.Path, "/") || strings.HasPrefix(u.Path, "//") {
+		return "/"
+	}
+	return raw
+}
+
+func (app *AppImpl) HandleLogin(c echo.Context) error {
+	returnPath := sanitizeReturnPath(c.QueryParam("return"))
 
 	if app.IsAuth(c) {
 		if returnPath == "/" {
@@ -145,10 +169,7 @@ func (app *AppImpl) HandleLogin(c echo.Context) error {
 }
 
 func (app *AppImpl) HandleLoginPost(c echo.Context) error {
-	returnPath := c.FormValue("return")
-	if returnPath == "" {
-		returnPath = "/"
-	}
+	returnPath := sanitizeReturnPath(c.FormValue("return"))
 
 	if app.IsAuth(c) {
 		if returnPath == "/" {

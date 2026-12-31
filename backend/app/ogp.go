@@ -123,6 +123,18 @@ func (app *AppImpl) HandleOGP(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, "Invalid ID")
 	}
 
+	entry, err := app.MainDB().Q.GetEntryById(c.Request().Context(), id)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return echo.NewHTTPError(http.StatusNotFound, "Entry not found")
+		}
+		return echo.NewHTTPError(http.StatusInternalServerError, fmt.Sprintf("DB error: %v", err))
+	}
+
+	if !entry.IsPubliclyVisible() && !app.IsAuth(c) {
+		return echo.NewHTTPError(http.StatusNotFound, "Entry not found")
+	}
+
 	cachePath := filepath.Join(app.config.BaseDir, "var", "cache", "ogp", fmt.Sprintf("%d.png", id))
 	cc := c.Request().Header.Get("Cache-Control")
 	pragma := c.Request().Header.Get("Pragma")
@@ -132,14 +144,6 @@ func (app *AppImpl) HandleOGP(c echo.Context) error {
 		if _, err := os.Stat(cachePath); err == nil {
 			return c.File(cachePath)
 		}
-	}
-
-	entry, err := app.MainDB().Q.GetEntryById(c.Request().Context(), id)
-	if err != nil {
-		if err == sql.ErrNoRows {
-			return echo.NewHTTPError(http.StatusNotFound, "Entry not found")
-		}
-		return echo.NewHTTPError(http.StatusInternalServerError, fmt.Sprintf("DB error: %v", err))
 	}
 
 	// 1. アセットのロード（初回のみ）

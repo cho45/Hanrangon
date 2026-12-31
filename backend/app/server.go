@@ -1,7 +1,9 @@
 package app
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"net/http"
 	"net/http/httputil"
@@ -139,10 +141,28 @@ func NewServer(app *AppImpl) *echo.Echo {
 		target, _ := url.Parse("https://lowreal.net")
 		proxy := httputil.NewSingleHostReverseProxy(target)
 		e.GET("/images/entry/*", func(c echo.Context) error {
-			path := c.Param("*")
-			localPath := filepath.Join(config.UploadDir, path)
-			if _, err := os.Stat(localPath); err == nil {
-				return c.File(localPath)
+			relPath, ok := resolveSafeRelativePath(config.UploadDir, c.Param("*"))
+			if !ok {
+				return echo.NewHTTPError(http.StatusBadRequest, "Invalid path")
+			}
+			if root, err := os.OpenRoot(config.UploadDir); err == nil {
+				defer func() { _ = root.Close() }()
+				f, err := root.Open(relPath)
+				if err == nil {
+					defer f.Close()
+					info, statErr := f.Stat()
+					if statErr != nil {
+						return echo.NewHTTPError(http.StatusInternalServerError, "Failed to stat file").SetInternal(statErr)
+					}
+					if info.IsDir() {
+						return echo.NewHTTPError(http.StatusNotFound, "Not found")
+					}
+					http.ServeContent(c.Response(), c.Request(), info.Name(), info.ModTime(), f)
+					return nil
+				}
+				if !errors.Is(err, fs.ErrNotExist) {
+					return echo.NewHTTPError(http.StatusForbidden, "Forbidden")
+				}
 			}
 			req := c.Request()
 			req.URL.Host = target.Host
@@ -211,4 +231,28 @@ func NewServer(app *AppImpl) *echo.Echo {
 	e.GET("/*", app.HandlePath)
 
 	return e
+}
+
+func resolveSafeRelativePath(baseDir, reqPath string) (string, bool) {
+	if reqPath == "" || strings.ContainsRune(reqPath, '\x00') || strings.ContainsRune(reqPath, '\\') {
+		return "", false
+	}
+	unescaped, err := url.PathUnescape(reqPath)
+	if err != nil || unescaped == "" || strings.ContainsRune(unescaped, '\x00') || strings.ContainsRune(unescaped, '\\') {
+		return "", false
+	}
+	absBase, err := filepath.Abs(baseDir)
+	if err != nil {
+		return "", false
+	}
+	var safeRel string
+	for _, candidate := range []string{reqPath, unescaped} {
+		absTarget := filepath.Join(absBase, candidate)
+		rel, err := filepath.Rel(absBase, absTarget)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+			return "", false
+		}
+		safeRel = rel
+	}
+	return filepath.ToSlash(safeRel), true
 }
