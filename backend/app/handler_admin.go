@@ -776,13 +776,16 @@ func (app *AppImpl) HandleAdminApiInfo(c echo.Context) error {
 }
 
 func (app *AppImpl) HandleAdminApiCacheStats(c echo.Context) error {
-	stats, err := app.CacheDB().Q.GetCacheStats(c.Request().Context())
+	stats, err := app.CacheDB().Q.GetCacheStats(c.Request().Context(), app.CacheService().Generation())
 	if err != nil {
 		return err
 	}
 	metadata, err := app.CacheDB().Q.ListMetadata(c.Request().Context())
 	if err != nil {
 		return err
+	}
+	if metadata == nil {
+		metadata = []cachedb.CacheMetadatum{}
 	}
 	return c.JSON(http.StatusOK, map[string]interface{}{
 		"stats":    stats,
@@ -798,8 +801,9 @@ func (app *AppImpl) HandleAdminApiCacheList(c echo.Context) error {
 	offset, _ := strconv.Atoi(c.QueryParam("offset"))
 
 	entries, err := app.CacheDB().Q.ListCacheEntries(c.Request().Context(), cachedb.ListCacheEntriesParams{
-		Limit:  int64(limit),
-		Offset: int64(offset),
+		Generation: app.CacheService().Generation(),
+		Limit:      int64(limit),
+		Offset:     int64(offset),
 	})
 	if err != nil {
 		return err
@@ -821,7 +825,7 @@ func (app *AppImpl) HandleAdminApiCachePurge(c echo.Context) error {
 			return err
 		}
 	} else {
-		if err := app.CacheDB().Q.TruncateCache(c.Request().Context()); err != nil {
+		if err := app.CacheService().PurgeAll(c.Request().Context()); err != nil {
 			return err
 		}
 	}

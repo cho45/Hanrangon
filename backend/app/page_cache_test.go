@@ -339,3 +339,49 @@ func TestPageCacheMiddleware_Whitelist(t *testing.T) {
 		})
 	}
 }
+
+func TestPageCacheMiddleware_PurgeAll(t *testing.T) {
+	env := setupTest(t)
+	defer env.close()
+
+	env.app.Config().PageCacheEnabled = true
+
+	_, err := env.db.Exec(`
+		INSERT INTO entries (title, body, formatted_body, summary, image_url, path, format, date, created_at, modified_at, status)
+		VALUES ('Purge Test Entry', 'Body', '<p>Body</p>', 'Summary', '', '2025/01/01/purge', 'Markdown', '2025-01-01', '2025-01-01 10:00:00', '2025-01-01 10:00:00', 'public')
+	`)
+	require.NoError(t, err)
+
+	targetURL := "/2025/01/01/purge"
+
+	// 1. MISS
+	req1 := httptest.NewRequest(http.MethodGet, targetURL, nil)
+	rec1 := httptest.NewRecorder()
+	env.server.ServeHTTP(rec1, req1)
+	assert.Equal(t, http.StatusOK, rec1.Code)
+	assert.Equal(t, "MISS", rec1.Header().Get("X-Cache"))
+
+	// 2. HIT
+	req2 := httptest.NewRequest(http.MethodGet, targetURL, nil)
+	rec2 := httptest.NewRecorder()
+	env.server.ServeHTTP(rec2, req2)
+	assert.Equal(t, http.StatusOK, rec2.Code)
+	assert.Equal(t, "HIT", rec2.Header().Get("X-Cache"))
+
+	// 3. PurgeAll -> 即時論理無効化
+	require.NoError(t, env.app.CacheService().PurgeAll(context.Background()))
+
+	// 4. MISS
+	req3 := httptest.NewRequest(http.MethodGet, targetURL, nil)
+	rec3 := httptest.NewRecorder()
+	env.server.ServeHTTP(rec3, req3)
+	assert.Equal(t, http.StatusOK, rec3.Code)
+	assert.Equal(t, "MISS", rec3.Header().Get("X-Cache"))
+
+	// 5. HIT
+	req4 := httptest.NewRequest(http.MethodGet, targetURL, nil)
+	rec4 := httptest.NewRecorder()
+	env.server.ServeHTTP(rec4, req4)
+	assert.Equal(t, http.StatusOK, rec4.Code)
+	assert.Equal(t, "HIT", rec4.Header().Get("X-Cache"))
+}

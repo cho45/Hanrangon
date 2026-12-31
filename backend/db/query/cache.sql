@@ -1,9 +1,9 @@
 -- name: InsertCache :exec
-INSERT OR REPLACE INTO cache (cache_key, content, etag, content_type, created_at)
-VALUES (?, ?, ?, ?, ?);
+INSERT OR REPLACE INTO cache (cache_key, content, etag, content_type, created_at, generation)
+VALUES (?, ?, ?, ?, ?, ?);
 
 -- name: GetCache :one
-SELECT * FROM cache WHERE cache_key = ?;
+SELECT * FROM cache WHERE cache_key = ? AND generation = ?;
 
 -- name: UpdateCacheContentToNull :exec
 UPDATE cache SET content = NULL WHERE cache_key = ?;
@@ -30,8 +30,11 @@ SELECT * FROM cache_metadata;
 -- name: SetMetadata :exec
 INSERT OR REPLACE INTO cache_metadata (key, value) VALUES (?, ?);
 
--- name: TruncateCache :exec
-DELETE FROM cache;
+-- name: DeleteStaleCacheBatch :execrows
+DELETE FROM cache
+WHERE cache_key IN (
+    SELECT c.cache_key FROM cache AS c WHERE c.generation < ? LIMIT ?
+);
 
 -- name: GetCacheStats :one
 SELECT
@@ -39,7 +42,8 @@ SELECT
     COALESCE(SUM(LENGTH(content)), 0) AS total_size,
     MIN(created_at) AS oldest_at,
     MAX(created_at) AS newest_at
-FROM cache;
+FROM cache
+WHERE generation = ?;
 
 -- name: ListCacheEntries :many
 SELECT
@@ -49,6 +53,7 @@ SELECT
     content_type,
     created_at
 FROM cache
+WHERE generation = ?
 ORDER BY created_at DESC
 LIMIT ? OFFSET ?;
 

@@ -3,6 +3,14 @@
 //////////
 // source: cache.sql.go
 
+export interface DeleteStaleCacheBatchParams {
+  generation: number /* int64 */;
+  limit: number /* int64 */;
+}
+export interface GetCacheParams {
+  cache_key: string;
+  generation: number /* int64 */;
+}
 export interface GetCacheStatsRow {
   total_count: number /* int64 */;
   total_size: any;
@@ -15,12 +23,14 @@ export interface InsertCacheParams {
   etag: string;
   content_type: string;
   created_at: string;
+  generation: number /* int64 */;
 }
 export interface InsertCacheRelationParams {
   cache_key: string;
   source_id: string;
 }
 export interface ListCacheEntriesParams {
+  generation: number /* int64 */;
   limit: number /* int64 */;
   offset: number /* int64 */;
 }
@@ -52,6 +62,7 @@ export interface Cache {
   etag: string;
   content_type: string;
   created_at: string;
+  generation: number /* int64 */;
 }
 export interface CacheMetadatum {
   key: string;

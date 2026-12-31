@@ -3,8 +3,11 @@ CREATE TABLE IF NOT EXISTS cache (
     content BLOB,
     etag TEXT NOT NULL,
     content_type TEXT NOT NULL,
-    created_at DATETIME NOT NULL
+    created_at DATETIME NOT NULL,
+    generation INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE INDEX IF NOT EXISTS cache_index_generation ON cache (generation, cache_key);
 
 CREATE TABLE IF NOT EXISTS cache_relation (
     id INTEGER PRIMARY KEY,

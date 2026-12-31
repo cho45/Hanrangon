@@ -176,9 +176,9 @@ func main() {
 func mustOpenDB(driver, path string) *sql.DB {
 	dsn := path
 	if !strings.Contains(path, "?") {
-		dsn += "?_loc=Asia/Tokyo"
+		dsn += "?_loc=Asia/Tokyo&_busy_timeout=5000"
 	} else {
-		dsn += "&_loc=Asia/Tokyo"
+		dsn += "&_loc=Asia/Tokyo&_busy_timeout=5000"
 	}
 	db, err := sql.Open(driver, dsn)
 	if err != nil {
@@ -217,13 +217,23 @@ func RunServe(ctx context.Context, application *app.AppImpl) error {
 	registry.Register(jobs.NewIndexImagesJob(application))
 	registry.Register(jobs.NewFinalizeEntryJob(application))
 
+	// 1.5. AppHash の変更チェック (世代を進めて旧キャッシュを即座に論理無効化)
+	if err := application.CacheService().CheckAppHash(ctx, app.AppHash); err != nil {
+		log.Printf("Warning: Failed to check app_hash for cache: %v", err)
+	}
+
 	// 2. ジョブワーカーの開始
 	// SQLite を使用したジョブキューのポーリングを開始します。
 	worker.Start(ctx)
 
-	// 3. 定期実行タスクの開始
+	// 3. 定期実行タスクおよびキャッシュ掃除ワーカーの開始
 	// 予約投稿の公開チェック（1分ごと）などを実行する goroutine を起動します。
 	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		application.CacheService().RunCleanupWorker(ctx)
+	}()
 	wg.Add(1)
 	go func() {
 		defer wg.Done()

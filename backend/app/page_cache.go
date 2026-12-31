@@ -59,6 +59,7 @@ func (app *AppImpl) PageCacheMiddleware() echo.MiddlewareFunc {
 
 			baseKey := GenerateCacheKey(c.Request().URL.Path)
 			supportsGzip := strings.Contains(c.Request().Header.Get("Accept-Encoding"), "gzip")
+			reqGen := app.CacheService().Generation()
 
 			// 1. キャッシュヒット確認
 			cache, isGzipped, err := app.getCacheForRequest(c.Request().Context(), baseKey, supportsGzip)
@@ -110,16 +111,16 @@ func (app *AppImpl) PageCacheMiddleware() echo.MiddlewareFunc {
 			gzipped, _ := app.compressGzip(content)
 			gzipEtag := strings.TrimSuffix(rawEtag, `"`) + `:gzip"`
 
-			// 依存関係があればキャッシュ保存
+			// 依存関係があればキャッシュ保存 (リクエスト開始時の世代がまだ有効な場合のみ)
 			sourceIDs, _ := c.Get("cache_source_ids").([]string)
 			if len(sourceIDs) > 0 {
 				ctx := c.Request().Context()
 				// Gzip版を保存
-				if err := app.CacheService().Set(ctx, baseKey+":gzip", gzipped, gzipEtag, contentType, sourceIDs); err != nil {
+				if err := app.CacheService().SetWithGeneration(ctx, reqGen, baseKey+":gzip", gzipped, gzipEtag, contentType, sourceIDs); err != nil {
 					log.Printf("[WARN] Failed to set gzip cache for %s: %v", baseKey, err)
 				}
 				// Raw版はコンテンツなしで保存 (ETagのみ。容量節約のため)
-				if err := app.CacheService().Set(ctx, baseKey+":raw", nil, rawEtag, contentType, sourceIDs); err != nil {
+				if err := app.CacheService().SetWithGeneration(ctx, reqGen, baseKey+":raw", nil, rawEtag, contentType, sourceIDs); err != nil {
 					log.Printf("[WARN] Failed to set raw cache for %s: %v", baseKey, err)
 				}
 			}

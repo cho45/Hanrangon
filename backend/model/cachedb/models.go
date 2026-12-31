@@ -14,6 +14,7 @@ type Cache struct {
 	Etag        string    `json:"etag"`
 	ContentType string    `json:"content_type"`
 	CreatedAt   time.Time `json:"created_at"`
+	Generation  int64     `json:"generation"`
 }
 
 type CacheMetadatum struct {

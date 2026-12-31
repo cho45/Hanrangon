@@ -38,12 +38,37 @@ func (q *Queries) DeleteCacheRelationsBySourceID(ctx context.Context, sourceID s
 	return err
 }
 
-const getCache = `-- name: GetCache :one
-SELECT cache_key, content, etag, content_type, created_at FROM cache WHERE cache_key = ?
+const deleteStaleCacheBatch = `-- name: DeleteStaleCacheBatch :execrows
+DELETE FROM cache
+WHERE cache_key IN (
+    SELECT c.cache_key FROM cache AS c WHERE c.generation < ? LIMIT ?
+)
 `
 
-func (q *Queries) GetCache(ctx context.Context, cacheKey string) (Cache, error) {
-	row := q.db.QueryRowContext(ctx, getCache, cacheKey)
+type DeleteStaleCacheBatchParams struct {
+	Generation int64 `json:"generation"`
+	Limit      int64 `json:"limit"`
+}
+
+func (q *Queries) DeleteStaleCacheBatch(ctx context.Context, arg DeleteStaleCacheBatchParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteStaleCacheBatch, arg.Generation, arg.Limit)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const getCache = `-- name: GetCache :one
+SELECT cache_key, content, etag, content_type, created_at, generation FROM cache WHERE cache_key = ? AND generation = ?
+`
+
+type GetCacheParams struct {
+	CacheKey   string `json:"cache_key"`
+	Generation int64  `json:"generation"`
+}
+
+func (q *Queries) GetCache(ctx context.Context, arg GetCacheParams) (Cache, error) {
+	row := q.db.QueryRowContext(ctx, getCache, arg.CacheKey, arg.Generation)
 	var i Cache
 	err := row.Scan(
 		&i.CacheKey,
@@ -51,6 +76,7 @@ func (q *Queries) GetCache(ctx context.Context, cacheKey string) (Cache, error) 
 		&i.Etag,
 		&i.ContentType,
 		&i.CreatedAt,
+		&i.Generation,
 	)
 	return i, err
 }
@@ -62,6 +88,7 @@ SELECT
     MIN(created_at) AS oldest_at,
     MAX(created_at) AS newest_at
 FROM cache
+WHERE generation = ?
 `
 
 type GetCacheStatsRow struct {
@@ -71,8 +98,8 @@ type GetCacheStatsRow struct {
 	NewestAt   interface{} `json:"newest_at"`
 }
 
-func (q *Queries) GetCacheStats(ctx context.Context) (GetCacheStatsRow, error) {
-	row := q.db.QueryRowContext(ctx, getCacheStats)
+func (q *Queries) GetCacheStats(ctx context.Context, generation int64) (GetCacheStatsRow, error) {
+	row := q.db.QueryRowContext(ctx, getCacheStats, generation)
 	var i GetCacheStatsRow
 	err := row.Scan(
 		&i.TotalCount,
@@ -95,8 +122,8 @@ func (q *Queries) GetMetadata(ctx context.Context, key string) (string, error) {
 }
 
 const insertCache = `-- name: InsertCache :exec
-INSERT OR REPLACE INTO cache (cache_key, content, etag, content_type, created_at)
-VALUES (?, ?, ?, ?, ?)
+INSERT OR REPLACE INTO cache (cache_key, content, etag, content_type, created_at, generation)
+VALUES (?, ?, ?, ?, ?, ?)
 `
 
 type InsertCacheParams struct {
@@ -105,6 +132,7 @@ type InsertCacheParams struct {
 	Etag        string    `json:"etag"`
 	ContentType string    `json:"content_type"`
 	CreatedAt   time.Time `json:"created_at"`
+	Generation  int64     `json:"generation"`
 }
 
 func (q *Queries) InsertCache(ctx context.Context, arg InsertCacheParams) error {
@@ -114,6 +142,7 @@ func (q *Queries) InsertCache(ctx context.Context, arg InsertCacheParams) error 
 		arg.Etag,
 		arg.ContentType,
 		arg.CreatedAt,
+		arg.Generation,
 	)
 	return err
 }
@@ -141,13 +170,15 @@ SELECT
     content_type,
     created_at
 FROM cache
+WHERE generation = ?
 ORDER BY created_at DESC
 LIMIT ? OFFSET ?
 `
 
 type ListCacheEntriesParams struct {
-	Limit  int64 `json:"limit"`
-	Offset int64 `json:"offset"`
+	Generation int64 `json:"generation"`
+	Limit      int64 `json:"limit"`
+	Offset     int64 `json:"offset"`
 }
 
 type ListCacheEntriesRow struct {
@@ -159,7 +190,7 @@ type ListCacheEntriesRow struct {
 }
 
 func (q *Queries) ListCacheEntries(ctx context.Context, arg ListCacheEntriesParams) ([]ListCacheEntriesRow, error) {
-	rows, err := q.db.QueryContext(ctx, listCacheEntries, arg.Limit, arg.Offset)
+	rows, err := q.db.QueryContext(ctx, listCacheEntries, arg.Generation, arg.Limit, arg.Offset)
 	if err != nil {
 		return nil, err
 	}
@@ -225,15 +256,6 @@ type SetMetadataParams struct {
 
 func (q *Queries) SetMetadata(ctx context.Context, arg SetMetadataParams) error {
 	_, err := q.db.ExecContext(ctx, setMetadata, arg.Key, arg.Value)
-	return err
-}
-
-const truncateCache = `-- name: TruncateCache :exec
-DELETE FROM cache
-`
-
-func (q *Queries) TruncateCache(ctx context.Context) error {
-	_, err := q.db.ExecContext(ctx, truncateCache)
 	return err
 }
 

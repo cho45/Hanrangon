@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/cho45/hanrangon/backend/model"
 	"github.com/cho45/hanrangon/backend/model/cachedb"
@@ -169,7 +170,10 @@ func TestCacheService_TriggerCascade(t *testing.T) {
 	}
 
 	// cache が削除されていることを確認
-	_, err := wrapper.Q.GetCache(ctx, key)
+	_, err := wrapper.Q.GetCache(ctx, cachedb.GetCacheParams{
+		CacheKey:   key,
+		Generation: service.Generation(),
+	})
 	if err != sql.ErrNoRows {
 		t.Errorf("cache should be deleted by TRIGGER, got: %v", err)
 	}
@@ -508,22 +512,25 @@ func TestCacheService_IndexPageScenario(t *testing.T) {
 	}
 }
 
-func TestCacheService_CheckAndTruncateCache(t *testing.T) {
+func TestCacheService_CheckAppHash(t *testing.T) {
 	db, wrapper := setupCacheDB(t)
 	defer db.Close()
 
 	service := NewCacheService(wrapper)
 	ctx := context.Background()
 
-	// 1. 初期状態: AppHash を保存 (初期化)
+	// 1. 初期状態: AppHash と generation=1 を保存
 	initialHash := "hash-v1"
-	if err := service.CheckAndTruncateCache(ctx, initialHash); err != nil {
-		t.Fatalf("CheckAndTruncateCache v1 failed: %v", err)
+	if err := service.CheckAppHash(ctx, initialHash); err != nil {
+		t.Fatalf("CheckAppHash v1 failed: %v", err)
+	}
+	if service.Generation() != 1 {
+		t.Fatalf("expected generation 1, got %d", service.Generation())
 	}
 
-	// キャッシュを作成
+	// キャッシュを作成 (依存関係あり)
 	key := "/test/page"
-	if err := service.Set(ctx, key, []byte("content"), "etag", "text/plain", nil); err != nil {
+	if err := service.Set(ctx, key, []byte("content"), "etag", "text/plain", []string{"entry:1"}); err != nil {
 		t.Fatalf("Set failed: %v", err)
 	}
 
@@ -532,32 +539,307 @@ func TestCacheService_CheckAndTruncateCache(t *testing.T) {
 		t.Fatalf("Cache should exist: %v", err)
 	}
 
-	// 2. 同じ AppHash でチェック -> 何も起きない
-	if err := service.CheckAndTruncateCache(ctx, initialHash); err != nil {
-		t.Fatalf("CheckAndTruncateCache v1 again failed: %v", err)
+	// 2. 同じ AppHash でチェック -> generation は変わらずキャッシュも有効
+	if err := service.CheckAppHash(ctx, initialHash); err != nil {
+		t.Fatalf("CheckAppHash v1 again failed: %v", err)
+	}
+	if service.Generation() != 1 {
+		t.Fatalf("expected generation to stay 1, got %d", service.Generation())
 	}
 	if _, err := service.Get(ctx, key); err != nil {
 		t.Fatalf("Cache should still exist: %v", err)
 	}
 
-	// 3. 異なる AppHash でチェック -> キャッシュ全削除
+	// 3. 異なる AppHash でチェック -> generation=2 に進み即時論理無効化
 	newHash := "hash-v2"
-	if err := service.CheckAndTruncateCache(ctx, newHash); err != nil {
-		t.Fatalf("CheckAndTruncateCache v2 failed: %v", err)
+	if err := service.CheckAppHash(ctx, newHash); err != nil {
+		t.Fatalf("CheckAppHash v2 failed: %v", err)
+	}
+	if service.Generation() != 2 {
+		t.Fatalf("expected generation 2, got %d", service.Generation())
 	}
 
-	// キャッシュが削除されていることを確認
+	// Get は即座に MISS (ErrNoRows) になる
 	if _, err := service.Get(ctx, key); err != sql.ErrNoRows {
-		t.Errorf("Cache should be deleted after AppHash change, got: %v", err)
+		t.Errorf("Cache should be logically invalidated after AppHash change, got: %v", err)
 	}
 
-	// AppHash が更新されていることを確認
+	// AppHash と generation が更新されていることを確認
 	storedHash, err := wrapper.Q.GetMetadata(ctx, "app_hash")
 	if err != nil {
-		t.Fatalf("GetMetadata failed: %v", err)
+		t.Fatalf("GetMetadata app_hash failed: %v", err)
 	}
 	if storedHash != newHash {
 		t.Errorf("AppHash should be updated to %q, got %q", newHash, storedHash)
+	}
+	storedGen, err := wrapper.Q.GetMetadata(ctx, "generation")
+	if err != nil {
+		t.Fatalf("GetMetadata generation failed: %v", err)
+	}
+	if storedGen != "2" {
+		t.Errorf("generation metadata should be %q, got %q", "2", storedGen)
+	}
+
+	// この時点では DB 上に旧行が残っている (同期削除していない)
+	var count int64
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM cache").Scan(&count); err != nil {
+		t.Fatalf("count cache failed: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("expected 1 stale cache row before cleanup, got %d", count)
+	}
+
+	// バッチ削除を実行すると旧行と cache_relation が物理削除される
+	deleted, err := service.CleanupStaleBatch(ctx)
+	if err != nil {
+		t.Fatalf("CleanupStaleBatch failed: %v", err)
+	}
+	if deleted != 1 {
+		t.Fatalf("expected 1 deleted row, got %d", deleted)
+	}
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM cache").Scan(&count); err != nil {
+		t.Fatalf("count cache failed: %v", err)
+	}
+	if count != 0 {
+		t.Errorf("expected 0 cache rows after cleanup, got %d", count)
+	}
+	var relCount int64
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM cache_relation").Scan(&relCount); err != nil {
+		t.Fatalf("count cache_relation failed: %v", err)
+	}
+	if relCount != 0 {
+		t.Errorf("expected 0 cache_relation rows after cleanup, got %d", relCount)
+	}
+}
+
+func TestCacheService_PurgeAllAndAsyncCleanup(t *testing.T) {
+	db, wrapper := setupCacheDB(t)
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+
+	service := NewCacheService(wrapper)
+	service.cleanupBatch = 5
+	service.cleanupInterval = 1 * time.Millisecond
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	if err := service.CheckAppHash(ctx, "hash-v1"); err != nil {
+		t.Fatalf("CheckAppHash failed: %v", err)
+	}
+
+	const totalEntries = 23
+	for i := 0; i < totalEntries; i++ {
+		key := fmt.Sprintf("/page/%d", i)
+		if err := service.Set(ctx, key, []byte(fmt.Sprintf("body-%d", i)), "etag", "text/html", []string{fmt.Sprintf("entry:%d", i)}); err != nil {
+			t.Fatalf("Set %s failed: %v", key, err)
+		}
+	}
+
+	workerDone := make(chan struct{})
+	go func() {
+		defer close(workerDone)
+		service.RunCleanupWorker(ctx)
+	}()
+
+	// PurgeAll を実行 -> 即時論理無効化
+	if err := service.PurgeAll(ctx); err != nil {
+		t.Fatalf("PurgeAll failed: %v", err)
+	}
+	if service.Generation() != 2 {
+		t.Fatalf("expected generation 2, got %d", service.Generation())
+	}
+	if _, err := service.Get(ctx, "/page/0"); err != sql.ErrNoRows {
+		t.Fatalf("old entry should be MISS immediately after PurgeAll, got: %v", err)
+	}
+
+	// 新世代への Set/Get は掃除中でも即座に有効
+	if err := service.Set(ctx, "/new-page", []byte("new-body"), "new-etag", "text/html", []string{"entry:new"}); err != nil {
+		t.Fatalf("Set new page failed: %v", err)
+	}
+	if got, err := service.Get(ctx, "/new-page"); err != nil || string(got.Content) != "new-body" {
+		t.Fatalf("new page should HIT immediately, got=%q err=%v", got.Content, err)
+	}
+
+	// 非同期掃除の完了を待機
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var staleCount int64
+		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM cache WHERE generation < ?", service.Generation()).Scan(&staleCount); err != nil {
+			t.Fatalf("count stale cache failed: %v", err)
+		}
+		if staleCount == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for stale cache cleanup; remaining=%d", staleCount)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// 新世代の行と relation は残っており、旧世代の relation も 0 件
+	var cacheCount, relCount int64
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM cache").Scan(&cacheCount); err != nil {
+		t.Fatalf("count cache failed: %v", err)
+	}
+	if cacheCount != 1 {
+		t.Errorf("expected 1 cache row (new-page), got %d", cacheCount)
+	}
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM cache_relation").Scan(&relCount); err != nil {
+		t.Fatalf("count cache_relation failed: %v", err)
+	}
+	if relCount != 1 {
+		t.Errorf("expected 1 cache_relation row (entry:new), got %d", relCount)
+	}
+
+	// cancel() でワーカーが即座に停止すること
+	cancel()
+	select {
+	case <-workerDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("cleanup worker did not stop on context cancel")
+	}
+}
+
+func TestCacheService_OverwriteOldGenerationBeforeCleanup(t *testing.T) {
+	db, wrapper := setupCacheDB(t)
+	defer db.Close()
+
+	service := NewCacheService(wrapper)
+	ctx := context.Background()
+
+	if err := service.CheckAppHash(ctx, "hash-v1"); err != nil {
+		t.Fatalf("CheckAppHash failed: %v", err)
+	}
+
+	if err := service.Set(ctx, "/foo", []byte("old"), "old-etag", "text/html", []string{"entry:old"}); err != nil {
+		t.Fatalf("Set old failed: %v", err)
+	}
+
+	if err := service.PurgeAll(ctx); err != nil {
+		t.Fatalf("PurgeAll failed: %v", err)
+	}
+
+	// 掃除前に同じキーを新世代で上書き
+	if err := service.Set(ctx, "/foo", []byte("new"), "new-etag", "text/html", []string{"entry:new"}); err != nil {
+		t.Fatalf("Set new failed: %v", err)
+	}
+
+	// 掃除を実行しても新世代の /foo と relation は消えない
+	deleted, err := service.CleanupStaleBatch(ctx)
+	if err != nil {
+		t.Fatalf("CleanupStaleBatch failed: %v", err)
+	}
+	if deleted != 0 {
+		t.Errorf("expected 0 deleted rows, got %d", deleted)
+	}
+
+	got, err := service.Get(ctx, "/foo")
+	if err != nil {
+		t.Fatalf("Get /foo failed: %v", err)
+	}
+	if string(got.Content) != "new" {
+		t.Errorf("expected new content, got %q", got.Content)
+	}
+
+	var relCount int64
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM cache_relation WHERE cache_key = '/foo' AND source_id = 'entry:new'").Scan(&relCount); err != nil {
+		t.Fatalf("count cache_relation failed: %v", err)
+	}
+	if relCount != 1 {
+		t.Errorf("expected new cache_relation to remain, got %d", relCount)
+	}
+}
+
+func TestCacheService_SetWithGeneration_SkipsStaleGeneration(t *testing.T) {
+	db, wrapper := setupCacheDB(t)
+	defer db.Close()
+
+	service := NewCacheService(wrapper)
+	ctx := context.Background()
+
+	if err := service.CheckAppHash(ctx, "hash-v1"); err != nil {
+		t.Fatalf("CheckAppHash failed: %v", err)
+	}
+
+	reqGen := service.Generation()
+	if err := service.PurgeAll(ctx); err != nil {
+		t.Fatalf("PurgeAll failed: %v", err)
+	}
+
+	// 古い世代での保存はスキップされる
+	if err := service.SetWithGeneration(ctx, reqGen, "/stale", []byte("stale-body"), "etag", "text/html", []string{"entry:1"}); err != nil {
+		t.Fatalf("SetWithGeneration failed: %v", err)
+	}
+
+	var count int64
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM cache WHERE cache_key = '/stale'").Scan(&count); err != nil {
+		t.Fatalf("count cache failed: %v", err)
+	}
+	if count != 0 {
+		t.Errorf("expected stale SetWithGeneration to be skipped, got %d rows", count)
+	}
+}
+
+func TestCacheService_StartupResumesInterruptedCleanup(t *testing.T) {
+	db, wrapper := setupCacheDB(t)
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// 1つ目のインスタンスで v1 -> v2 に進めたが掃除前に終了した状況を再現
+	s1 := NewCacheService(wrapper)
+	if err := s1.CheckAppHash(ctx, "hash-v1"); err != nil {
+		t.Fatalf("s1 CheckAppHash v1 failed: %v", err)
+	}
+	for i := 0; i < 7; i++ {
+		if err := s1.Set(ctx, fmt.Sprintf("/old/%d", i), []byte("old"), "etag", "text/html", []string{"entry:old"}); err != nil {
+			t.Fatalf("s1 Set failed: %v", err)
+		}
+	}
+	if err := s1.CheckAppHash(ctx, "hash-v2"); err != nil {
+		t.Fatalf("s1 CheckAppHash v2 failed: %v", err)
+	}
+
+	// 2つ目のインスタンスで同じ AppHash ("hash-v2") で起動
+	s2 := NewCacheService(wrapper)
+	s2.cleanupBatch = 3
+	s2.cleanupInterval = 1 * time.Millisecond
+	if err := s2.CheckAppHash(ctx, "hash-v2"); err != nil {
+		t.Fatalf("s2 CheckAppHash v2 failed: %v", err)
+	}
+	if s2.Generation() != 2 {
+		t.Fatalf("expected generation 2, got %d", s2.Generation())
+	}
+
+	workerDone := make(chan struct{})
+	go func() {
+		defer close(workerDone)
+		s2.RunCleanupWorker(ctx)
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var count int64
+		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM cache").Scan(&count); err != nil {
+			t.Fatalf("count cache failed: %v", err)
+		}
+		if count == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for resumed cleanup; remaining=%d", count)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	cancel()
+	select {
+	case <-workerDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("cleanup worker did not stop on context cancel")
 	}
 }
 

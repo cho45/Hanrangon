@@ -36,6 +36,7 @@ func TestRunServe_GracefulShutdownOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	db.SetMaxOpenConns(1)
 
 	// Apply schema for workers at least
 	config := app.LoadConfig()
@@ -144,6 +145,7 @@ func TestRunServe_MultipleListeners(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	db.SetMaxOpenConns(1)
 
 	// Apply necessary schemas
 	config := app.LoadConfig()

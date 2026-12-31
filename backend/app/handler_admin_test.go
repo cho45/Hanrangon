@@ -788,6 +788,31 @@ func TestHandleAdminApiCache(t *testing.T) {
 		json.NewDecoder(recStats.Body).Decode(&res)
 		stats := res["stats"].(map[string]interface{})
 		require.Equal(t, float64(0), stats["total_count"])
+
+		// Verify metadata contains generation
+		metaList := res["metadata"].([]interface{})
+		hasGeneration := false
+		for _, item := range metaList {
+			m := item.(map[string]interface{})
+			if m["key"] == "generation" {
+				hasGeneration = true
+				break
+			}
+		}
+		require.True(t, hasGeneration, "metadata should include generation")
+
+		// Verify list entries is also empty (current generation only)
+		reqList := httptest.NewRequest(http.MethodGet, "/admin/api/cache/list", nil)
+		reqList.Header.Set("Cookie", loginInfo.Cookie)
+		recList := httptest.NewRecorder()
+		env.server.ServeHTTP(recList, reqList)
+		require.Equal(t, http.StatusOK, recList.Code)
+
+		var listRes struct {
+			Entries []map[string]interface{} `json:"entries"`
+		}
+		require.NoError(t, json.NewDecoder(recList.Body).Decode(&listRes))
+		require.Empty(t, listRes.Entries)
 	})
 }
 
