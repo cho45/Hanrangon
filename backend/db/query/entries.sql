@@ -104,15 +104,29 @@ ORDER BY date DESC, created_at DESC;
 -- name: ListEntriesAdmin :many
 SELECT * FROM entries
 WHERE (CAST(sqlc.narg('cursor_id') AS BIGINT) IS NULL OR id < CAST(sqlc.narg('cursor_id') AS BIGINT))
+  AND (CAST(sqlc.narg('status') AS TEXT) IS NULL OR status = CAST(sqlc.narg('status') AS TEXT))
 ORDER BY id DESC
 LIMIT sqlc.arg('limit');
 
 -- name: SearchEntriesAdmin :many
 SELECT * FROM entries
 WHERE (title LIKE sqlc.arg('query') OR body LIKE sqlc.arg('query'))
-AND (CAST(sqlc.narg('cursor_id') AS BIGINT) IS NULL OR id < CAST(sqlc.narg('cursor_id') AS BIGINT))
+  AND (CAST(sqlc.narg('cursor_id') AS BIGINT) IS NULL OR id < CAST(sqlc.narg('cursor_id') AS BIGINT))
+  AND (CAST(sqlc.narg('status') AS TEXT) IS NULL OR status = CAST(sqlc.narg('status') AS TEXT))
 ORDER BY id DESC
 LIMIT sqlc.arg('limit');
+
+-- name: ListScheduledEntries :many
+SELECT * FROM entries
+WHERE status = 'scheduled'
+ORDER BY publish_at ASC, id ASC;
+
+-- name: PostponeScheduledEntry :one
+UPDATE entries
+SET publish_at = sqlc.arg(publish_at),
+    modified_at = sqlc.arg(modified_at)
+WHERE id = sqlc.arg(id) AND status = 'scheduled'
+RETURNING *;
 
 -- name: CountAllEntries :one
 SELECT count(*) FROM entries;

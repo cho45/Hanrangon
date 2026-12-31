@@ -423,17 +423,19 @@ func (q *Queries) ListEntries(ctx context.Context, arg ListEntriesParams) ([]Ent
 const listEntriesAdmin = `-- name: ListEntriesAdmin :many
 SELECT id, title, body, formatted_body, summary, image_url, path, format, date, created_at, modified_at, publish_at, status FROM entries
 WHERE (CAST(?1 AS BIGINT) IS NULL OR id < CAST(?1 AS BIGINT))
+  AND (CAST(?2 AS TEXT) IS NULL OR status = CAST(?2 AS TEXT))
 ORDER BY id DESC
-LIMIT ?2
+LIMIT ?3
 `
 
 type ListEntriesAdminParams struct {
-	CursorID sql.NullInt64 `json:"cursor_id"`
-	Limit    int64         `json:"limit"`
+	CursorID sql.NullInt64  `json:"cursor_id"`
+	Status   sql.NullString `json:"status"`
+	Limit    int64          `json:"limit"`
 }
 
 func (q *Queries) ListEntriesAdmin(ctx context.Context, arg ListEntriesAdminParams) ([]Entry, error) {
-	rows, err := q.db.QueryContext(ctx, listEntriesAdmin, arg.CursorID, arg.Limit)
+	rows, err := q.db.QueryContext(ctx, listEntriesAdmin, arg.CursorID, arg.Status, arg.Limit)
 	if err != nil {
 		return nil, err
 	}
@@ -712,6 +714,49 @@ func (q *Queries) ListPathsByDate(ctx context.Context, date string) ([]string, e
 	return items, nil
 }
 
+const listScheduledEntries = `-- name: ListScheduledEntries :many
+SELECT id, title, body, formatted_body, summary, image_url, path, format, date, created_at, modified_at, publish_at, status FROM entries
+WHERE status = 'scheduled'
+ORDER BY publish_at ASC, id ASC
+`
+
+func (q *Queries) ListScheduledEntries(ctx context.Context) ([]Entry, error) {
+	rows, err := q.db.QueryContext(ctx, listScheduledEntries)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Entry
+	for rows.Next() {
+		var i Entry
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.Body,
+			&i.FormattedBody,
+			&i.Summary,
+			&i.ImageUrl,
+			&i.Path,
+			&i.Format,
+			&i.Date,
+			&i.CreatedAt,
+			&i.ModifiedAt,
+			&i.PublishAt,
+			&i.Status,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUniqueDates = `-- name: ListUniqueDates :many
 SELECT DISTINCT date FROM entries
 WHERE status = 'public' AND (publish_at IS NULL OR publish_at <= ?1) AND date <= ?2
@@ -748,6 +793,41 @@ func (q *Queries) ListUniqueDates(ctx context.Context, arg ListUniqueDatesParams
 	return items, nil
 }
 
+const postponeScheduledEntry = `-- name: PostponeScheduledEntry :one
+UPDATE entries
+SET publish_at = ?1,
+    modified_at = ?2
+WHERE id = ?3 AND status = 'scheduled'
+RETURNING id, title, body, formatted_body, summary, image_url, path, format, date, created_at, modified_at, publish_at, status
+`
+
+type PostponeScheduledEntryParams struct {
+	PublishAt  sql.NullTime `json:"publish_at"`
+	ModifiedAt time.Time    `json:"modified_at"`
+	ID         int64        `json:"id"`
+}
+
+func (q *Queries) PostponeScheduledEntry(ctx context.Context, arg PostponeScheduledEntryParams) (Entry, error) {
+	row := q.db.QueryRowContext(ctx, postponeScheduledEntry, arg.PublishAt, arg.ModifiedAt, arg.ID)
+	var i Entry
+	err := row.Scan(
+		&i.ID,
+		&i.Title,
+		&i.Body,
+		&i.FormattedBody,
+		&i.Summary,
+		&i.ImageUrl,
+		&i.Path,
+		&i.Format,
+		&i.Date,
+		&i.CreatedAt,
+		&i.ModifiedAt,
+		&i.PublishAt,
+		&i.Status,
+	)
+	return i, err
+}
+
 const publishEntry = `-- name: PublishEntry :exec
 UPDATE entries
 SET status = 'public',
@@ -780,19 +860,26 @@ func (q *Queries) PublishEntry(ctx context.Context, arg PublishEntryParams) erro
 const searchEntriesAdmin = `-- name: SearchEntriesAdmin :many
 SELECT id, title, body, formatted_body, summary, image_url, path, format, date, created_at, modified_at, publish_at, status FROM entries
 WHERE (title LIKE ?1 OR body LIKE ?1)
-AND (CAST(?2 AS BIGINT) IS NULL OR id < CAST(?2 AS BIGINT))
+  AND (CAST(?2 AS BIGINT) IS NULL OR id < CAST(?2 AS BIGINT))
+  AND (CAST(?3 AS TEXT) IS NULL OR status = CAST(?3 AS TEXT))
 ORDER BY id DESC
-LIMIT ?3
+LIMIT ?4
 `
 
 type SearchEntriesAdminParams struct {
-	Query    string        `json:"query"`
-	CursorID sql.NullInt64 `json:"cursor_id"`
-	Limit    int64         `json:"limit"`
+	Query    string         `json:"query"`
+	CursorID sql.NullInt64  `json:"cursor_id"`
+	Status   sql.NullString `json:"status"`
+	Limit    int64          `json:"limit"`
 }
 
 func (q *Queries) SearchEntriesAdmin(ctx context.Context, arg SearchEntriesAdminParams) ([]Entry, error) {
-	rows, err := q.db.QueryContext(ctx, searchEntriesAdmin, arg.Query, arg.CursorID, arg.Limit)
+	rows, err := q.db.QueryContext(ctx, searchEntriesAdmin,
+		arg.Query,
+		arg.CursorID,
+		arg.Status,
+		arg.Limit,
+	)
 	if err != nil {
 		return nil, err
 	}

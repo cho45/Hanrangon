@@ -1,7 +1,10 @@
 let isGlobalLoading = $state(false);
 
-interface RequestOptions extends RequestInit {
+type RequestBody = BodyInit | FormData | Record<string, unknown> | object;
+
+interface RequestOptions extends Omit<RequestInit, 'body'> {
   params?: Record<string, string | number>;
+  body?: RequestBody;
 }
 
 export class ApiClient {
@@ -35,14 +38,20 @@ export class ApiClient {
       const headers = new Headers(options.headers || {});
       headers.set('X-Requested-With', 'fetch');
 
-      let body = options.body;
+      let body: BodyInit | undefined;
+      const rawBody = options.body;
       if (options.method && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(options.method.toUpperCase())) {
-        if (body instanceof FormData) {
-          body.set('sk', this.sk);
-        } else if (body && typeof body === 'object' && !(body instanceof Blob) && !(body instanceof ArrayBuffer)) {
+        if (rawBody instanceof FormData) {
+          rawBody.set('sk', this.sk);
+          body = rawBody;
+        } else if (rawBody && typeof rawBody === 'object' && !(rawBody instanceof Blob) && !(rawBody instanceof ArrayBuffer) && !(rawBody instanceof URLSearchParams) && !ArrayBuffer.isView(rawBody)) {
           headers.set('Content-Type', 'application/json');
-          body = JSON.stringify(body);
+          body = JSON.stringify(rawBody);
+        } else {
+          body = rawBody as BodyInit | undefined;
         }
+      } else {
+        body = rawBody as BodyInit | undefined;
       }
 
       const response = await this.fetchFn(url.toString(), {
@@ -65,7 +74,7 @@ export class ApiClient {
     return this.request<T>(path, { method: 'GET', params });
   }
 
-  post<T>(path: string, body?: BodyInit | FormData) {
+  post<T>(path: string, body?: RequestBody) {
     return this.request<T>(path, { method: 'POST', body });
   }
 

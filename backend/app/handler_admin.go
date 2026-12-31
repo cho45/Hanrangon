@@ -44,6 +44,21 @@ type EditResponse struct {
 	SessionID string `json:"session_id"` // session_id のみに簡略化
 }
 
+type ScheduledEntriesResponse struct {
+	Entries []maindb.Entry `json:"entries"`
+}
+
+type PostponeScheduledEntriesRequest struct {
+	EntryIDs []int64 `json:"entry_ids"`
+	Amount   int64   `json:"amount"`
+	Unit     string  `json:"unit"`
+}
+
+type PostponeScheduledEntriesResponse struct {
+	UpdatedCount int            `json:"updated_count"`
+	Entries      []maindb.Entry `json:"entries"`
+}
+
 type InfoData struct {
 	IsDevelopment bool                   `json:"is_development"`
 	AppHash       string                 `json:"app_hash"`
@@ -470,6 +485,14 @@ func (app *AppImpl) HandleAdminApiEntries(c echo.Context) error {
 		limit = 50
 	}
 	search := c.QueryParam("q")
+	status := c.QueryParam("status")
+	if status != "" {
+		switch maindb.EntryStatus(status) {
+		case maindb.StatusPublic, maindb.StatusDraft, maindb.StatusScheduled, maindb.StatusReserved:
+		default:
+			return echo.NewHTTPError(http.StatusBadRequest, "Invalid status")
+		}
+	}
 	cursorIdStr := c.QueryParam("cursor_id")
 
 	var cursorId int64
@@ -479,6 +502,7 @@ func (app *AppImpl) HandleAdminApiEntries(c echo.Context) error {
 
 	var entries []maindb.Entry
 	fetchLimit := int64(limit + 1)
+	statusParam := sql.NullString{String: status, Valid: status != ""}
 
 	if search != "" {
 		q := "%" + search + "%"
@@ -486,6 +510,7 @@ func (app *AppImpl) HandleAdminApiEntries(c echo.Context) error {
 		entries, err = app.MainDB().Q.SearchEntriesAdmin(c.Request().Context(), maindb.SearchEntriesAdminParams{
 			Query:    q,
 			CursorID: sql.NullInt64{Int64: cursorId, Valid: cursorId != 0},
+			Status:   statusParam,
 			Limit:    fetchLimit,
 		})
 		if err != nil {
@@ -495,6 +520,7 @@ func (app *AppImpl) HandleAdminApiEntries(c echo.Context) error {
 		var err error
 		entries, err = app.MainDB().Q.ListEntriesAdmin(c.Request().Context(), maindb.ListEntriesAdminParams{
 			CursorID: sql.NullInt64{Int64: cursorId, Valid: cursorId != 0},
+			Status:   statusParam,
 			Limit:    fetchLimit,
 		})
 		if err != nil {
@@ -515,6 +541,65 @@ func (app *AppImpl) HandleAdminApiEntries(c echo.Context) error {
 	return c.JSON(http.StatusOK, map[string]interface{}{
 		"entries":  entries,
 		"has_more": hasMore,
+	})
+}
+
+func (app *AppImpl) HandleAdminApiScheduledEntries(c echo.Context) error {
+	entries, err := app.MainDB().Q.ListScheduledEntries(c.Request().Context())
+	if err != nil {
+		return err
+	}
+	if entries == nil {
+		entries = []maindb.Entry{}
+	}
+	return c.JSON(http.StatusOK, ScheduledEntriesResponse{
+		Entries: entries,
+	})
+}
+
+func (app *AppImpl) HandleAdminApiPostponeScheduledEntries(c echo.Context) error {
+	req := new(PostponeScheduledEntriesRequest)
+	if err := c.Bind(req); err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, "Invalid request payload").SetInternal(err)
+	}
+
+	if req.EntryIDs != nil && len(req.EntryIDs) == 0 {
+		return echo.NewHTTPError(http.StatusBadRequest, "entry_ids must not be empty")
+	}
+
+	if req.Amount <= 0 {
+		return echo.NewHTTPError(http.StatusBadRequest, "amount must be positive")
+	}
+
+	var delta time.Duration
+	switch req.Unit {
+	case "hours":
+		if req.Amount > 87600 {
+			return echo.NewHTTPError(http.StatusBadRequest, "amount exceeds maximum limit")
+		}
+		delta = time.Duration(req.Amount) * time.Hour
+	case "days":
+		if req.Amount > 3650 {
+			return echo.NewHTTPError(http.StatusBadRequest, "amount exceeds maximum limit")
+		}
+		delta = time.Duration(req.Amount) * 24 * time.Hour
+	case "weeks":
+		if req.Amount > 520 {
+			return echo.NewHTTPError(http.StatusBadRequest, "amount exceeds maximum limit")
+		}
+		delta = time.Duration(req.Amount) * 7 * 24 * time.Hour
+	default:
+		return echo.NewHTTPError(http.StatusBadRequest, "invalid unit: must be hours, days, or weeks")
+	}
+
+	updated, err := app.EntryService().PostponeScheduledEntries(c.Request().Context(), req.EntryIDs, delta)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusInternalServerError, "Failed to postpone scheduled entries").SetInternal(err)
+	}
+
+	return c.JSON(http.StatusOK, PostponeScheduledEntriesResponse{
+		UpdatedCount: len(updated),
+		Entries:      updated,
 	})
 }
 

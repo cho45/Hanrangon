@@ -18,6 +18,7 @@ import (
 
 	"github.com/cho45/hanrangon/backend/model/maindb"
 	"github.com/labstack/echo/v4"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -787,5 +788,214 @@ func TestHandleAdminApiCache(t *testing.T) {
 		json.NewDecoder(recStats.Body).Decode(&res)
 		stats := res["stats"].(map[string]interface{})
 		require.Equal(t, float64(0), stats["total_count"])
+	})
+}
+
+func TestHandleAdminApiEntries_StatusFilter(t *testing.T) {
+	env := setupTest(t)
+	defer env.close()
+
+	now := time.Now().In(APP_TZ).Truncate(time.Second)
+	future := now.Add(24 * time.Hour)
+
+	entriesToInsert := []struct {
+		id     int64
+		title  string
+		status string
+		path   string
+	}{
+		{1, "Alpha Public", "public", "2026/01/01/1"},
+		{2, "Alpha Draft", "draft", ""},
+		{3, "Alpha Scheduled", "scheduled", "2026/01/01/2"},
+		{4, "Beta Scheduled", "scheduled", "2026/01/01/3"},
+		{5, "Alpha Reserved", "reserved", ""},
+	}
+
+	for _, item := range entriesToInsert {
+		var pubAt interface{}
+		if item.status == "scheduled" || item.status == "reserved" {
+			pubAt = future
+		}
+		_, err := env.db.Exec(`
+			INSERT INTO entries (id, title, body, formatted_body, summary, image_url, path, format, date, created_at, modified_at, publish_at, status)
+			VALUES (?, ?, 'body', '', '', '', ?, 'Markdown', '2026-01-01', ?, ?, ?, ?)
+		`, item.id, item.title, item.path, now, now, pubAt, item.status)
+		require.NoError(t, err)
+	}
+
+	loginInfo := env.login(t)
+
+	t.Run("Filter by status=scheduled", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/admin/api/entries?status=scheduled", nil)
+		req.Header.Set("Cookie", loginInfo.Cookie)
+		rec := httptest.NewRecorder()
+		env.server.ServeHTTP(rec, req)
+
+		require.Equal(t, http.StatusOK, rec.Code)
+		var res struct {
+			Entries []maindb.Entry `json:"entries"`
+			HasMore bool           `json:"has_more"`
+		}
+		require.NoError(t, json.NewDecoder(rec.Body).Decode(&res))
+		require.Len(t, res.Entries, 2)
+		assert.Equal(t, int64(4), res.Entries[0].ID)
+		assert.Equal(t, int64(3), res.Entries[1].ID)
+	})
+
+	t.Run("Filter by status=scheduled with search query", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/admin/api/entries?status=scheduled&q=Alpha", nil)
+		req.Header.Set("Cookie", loginInfo.Cookie)
+		rec := httptest.NewRecorder()
+		env.server.ServeHTTP(rec, req)
+
+		require.Equal(t, http.StatusOK, rec.Code)
+		var res struct {
+			Entries []maindb.Entry `json:"entries"`
+		}
+		require.NoError(t, json.NewDecoder(rec.Body).Decode(&res))
+		require.Len(t, res.Entries, 1)
+		assert.Equal(t, int64(3), res.Entries[0].ID)
+	})
+
+	t.Run("Invalid status returns 400", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/admin/api/entries?status=invalid", nil)
+		req.Header.Set("Cookie", loginInfo.Cookie)
+		rec := httptest.NewRecorder()
+		env.server.ServeHTTP(rec, req)
+
+		require.Equal(t, http.StatusBadRequest, rec.Code)
+	})
+}
+
+func TestHandleAdminApiScheduledEntriesAndPostpone(t *testing.T) {
+	env := setupTest(t)
+	defer env.close()
+
+	now := time.Now().In(APP_TZ).Truncate(time.Second)
+	pub1 := now.Add(48 * time.Hour)
+	pub2 := now.Add(24 * time.Hour)
+
+	_, err := env.db.Exec(`
+		INSERT INTO entries (id, title, body, formatted_body, summary, image_url, path, format, date, created_at, modified_at, publish_at, status)
+		VALUES
+			(10, 'Scheduled Later', 'B1', '', '', '', '2026/01/01/1', 'Markdown', '2026-01-01', ?, ?, ?, 'scheduled'),
+			(11, 'Scheduled Earlier', 'B2', '', '', '', '2026/01/01/2', 'Markdown', '2026-01-01', ?, ?, ?, 'scheduled'),
+			(12, 'Reserved Entry', 'B3', '', '', '', '', 'Markdown', '2026-01-02', ?, ?, ?, 'reserved'),
+			(13, 'Public Entry', 'B4', '', '', '', '2026/01/01/3', 'Markdown', '2026-01-01', ?, ?, NULL, 'public')
+	`, now, now, pub1, now, now, pub2, now, now, pub2, now, now)
+	require.NoError(t, err)
+
+	loginInfo := env.login(t)
+
+	t.Run("GET /admin/api/entries/scheduled returns only scheduled entries ordered by publish_at ASC", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/admin/api/entries/scheduled", nil)
+		req.Header.Set("Cookie", loginInfo.Cookie)
+		rec := httptest.NewRecorder()
+		env.server.ServeHTTP(rec, req)
+
+		require.Equal(t, http.StatusOK, rec.Code)
+		var res ScheduledEntriesResponse
+		require.NoError(t, json.NewDecoder(rec.Body).Decode(&res))
+		require.Len(t, res.Entries, 2)
+		assert.Equal(t, int64(11), res.Entries[0].ID)
+		assert.Equal(t, int64(10), res.Entries[1].ID)
+	})
+
+	t.Run("POST /admin/api/entries/scheduled/postpone extends selected scheduled entries by days", func(t *testing.T) {
+		payload := `{"entry_ids":[11],"amount":7,"unit":"days"}`
+		req := httptest.NewRequest(http.MethodPost, "/admin/api/entries/scheduled/postpone", strings.NewReader(payload))
+		req.Header.Set("Cookie", loginInfo.Cookie)
+		req.Header.Set("X-Requested-With", "fetch")
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		env.server.ServeHTTP(rec, req)
+
+		require.Equal(t, http.StatusOK, rec.Code)
+		var res PostponeScheduledEntriesResponse
+		require.NoError(t, json.NewDecoder(rec.Body).Decode(&res))
+		assert.Equal(t, 1, res.UpdatedCount)
+		require.Len(t, res.Entries, 1)
+		assert.Equal(t, int64(11), res.Entries[0].ID)
+		assert.True(t, res.Entries[0].PublishAt.Time.Equal(pub2.Add(7*24*time.Hour)))
+
+		// Entry 10 should remain unchanged
+		entry10, err := env.app.MainDB().Q.GetEntryById(context.Background(), 10)
+		require.NoError(t, err)
+		assert.True(t, entry10.PublishAt.Time.Equal(pub1))
+	})
+
+	t.Run("POST /admin/api/entries/scheduled/postpone extends all scheduled entries when entry_ids omitted", func(t *testing.T) {
+		payload := `{"amount":2,"unit":"weeks"}`
+		req := httptest.NewRequest(http.MethodPost, "/admin/api/entries/scheduled/postpone", strings.NewReader(payload))
+		req.Header.Set("Cookie", loginInfo.Cookie)
+		req.Header.Set("X-Requested-With", "fetch")
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		env.server.ServeHTTP(rec, req)
+
+		require.Equal(t, http.StatusOK, rec.Code)
+		var res PostponeScheduledEntriesResponse
+		require.NoError(t, json.NewDecoder(rec.Body).Decode(&res))
+		assert.Equal(t, 2, res.UpdatedCount)
+
+		entry10, err := env.app.MainDB().Q.GetEntryById(context.Background(), 10)
+		require.NoError(t, err)
+		assert.True(t, entry10.PublishAt.Time.Equal(pub1.Add(14*24*time.Hour)))
+
+		entry11, err := env.app.MainDB().Q.GetEntryById(context.Background(), 11)
+		require.NoError(t, err)
+		assert.True(t, entry11.PublishAt.Time.Equal(pub2.Add(21*24*time.Hour)))
+
+		// Reserved entry 12 must not be touched
+		entry12, err := env.app.MainDB().Q.GetEntryById(context.Background(), 12)
+		require.NoError(t, err)
+		assert.True(t, entry12.PublishAt.Time.Equal(pub2))
+	})
+
+	t.Run("POST /admin/api/entries/scheduled/postpone supports hours unit", func(t *testing.T) {
+		payload := `{"entry_ids":[10],"amount":6,"unit":"hours"}`
+		req := httptest.NewRequest(http.MethodPost, "/admin/api/entries/scheduled/postpone", strings.NewReader(payload))
+		req.Header.Set("Cookie", loginInfo.Cookie)
+		req.Header.Set("X-Requested-With", "fetch")
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		env.server.ServeHTTP(rec, req)
+
+		require.Equal(t, http.StatusOK, rec.Code)
+		entry10, err := env.app.MainDB().Q.GetEntryById(context.Background(), 10)
+		require.NoError(t, err)
+		assert.True(t, entry10.PublishAt.Time.Equal(pub1.Add(14*24*time.Hour+6*time.Hour)))
+	})
+
+	t.Run("Validation errors return 400", func(t *testing.T) {
+		cases := []struct {
+			name    string
+			payload string
+		}{
+			{"zero amount", `{"amount":0,"unit":"days"}`},
+			{"negative amount", `{"amount":-3,"unit":"days"}`},
+			{"invalid unit", `{"amount":1,"unit":"years"}`},
+			{"empty entry_ids", `{"entry_ids":[],"amount":1,"unit":"days"}`},
+			{"exceeds max limit", `{"amount":5000,"unit":"days"}`},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodPost, "/admin/api/entries/scheduled/postpone", strings.NewReader(tc.payload))
+				req.Header.Set("Cookie", loginInfo.Cookie)
+				req.Header.Set("X-Requested-With", "fetch")
+				req.Header.Set("Content-Type", "application/json")
+				rec := httptest.NewRecorder()
+				env.server.ServeHTTP(rec, req)
+				require.Equal(t, http.StatusBadRequest, rec.Code)
+			})
+		}
+	})
+
+	t.Run("Rejects unauthenticated requests", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/admin/api/entries/scheduled", nil)
+		req.Header.Set("X-Requested-With", "XMLHttpRequest")
+		rec := httptest.NewRecorder()
+		env.server.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusUnauthorized, rec.Code)
 	})
 }

@@ -124,6 +124,18 @@ export interface EditRequest {
 export interface EditResponse {
   session_id: string; // session_id のみに簡略化
 }
+export interface ScheduledEntriesResponse {
+  entries: any /* maindb.Entry */[];
+}
+export interface PostponeScheduledEntriesRequest {
+  entry_ids: number /* int64 */[];
+  amount: number /* int64 */;
+  unit: string;
+}
+export interface PostponeScheduledEntriesResponse {
+  updated_count: number /* int */;
+  entries: any /* maindb.Entry */[];
+}
 export interface InfoData {
   is_development: boolean;
   app_hash: string;

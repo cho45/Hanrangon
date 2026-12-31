@@ -566,3 +566,129 @@ func TestEntryService_SaveEntry_StateTransitions(t *testing.T) {
 		}
 	})
 }
+
+func TestEntryService_PostponeScheduledEntries(t *testing.T) {
+	e := setupTest(t)
+	defer e.close()
+	ctx := context.Background()
+	service := e.app.EntryService()
+
+	baseTime := time.Now().In(APP_TZ).Add(24 * time.Hour).Truncate(time.Second)
+	createdAt := time.Now().In(APP_TZ).Add(-48 * time.Hour).Truncate(time.Second)
+
+	// 1. scheduled entries (two entries with different publish_at)
+	sch1, err := e.app.MainDB().Q.CreateEntry(ctx, maindb.CreateEntryParams{
+		Title:      "Scheduled 1",
+		Body:       "Body 1",
+		Path:       "2026/01/01/1",
+		Format:     "Markdown",
+		Date:       "2026-01-01",
+		Status:     string(maindb.StatusScheduled),
+		PublishAt:  sql.NullTime{Time: baseTime, Valid: true},
+		CreatedAt:  createdAt,
+		ModifiedAt: createdAt,
+	})
+	require.NoError(t, err)
+
+	sch2, err := e.app.MainDB().Q.CreateEntry(ctx, maindb.CreateEntryParams{
+		Title:      "Scheduled 2",
+		Body:       "Body 2",
+		Path:       "2026/01/01/2",
+		Format:     "Markdown",
+		Date:       "2026-01-01",
+		Status:     string(maindb.StatusScheduled),
+		PublishAt:  sql.NullTime{Time: baseTime.Add(48 * time.Hour), Valid: true},
+		CreatedAt:  createdAt,
+		ModifiedAt: createdAt,
+	})
+	require.NoError(t, err)
+
+	// 2. reserved entry (should NOT be touched)
+	reserved, err := e.app.MainDB().Q.CreateEntry(ctx, maindb.CreateEntryParams{
+		Title:      "Reserved 1",
+		Body:       "Body R",
+		Path:       "",
+		Format:     "Markdown",
+		Date:       baseTime.Format("2006-01-02"),
+		Status:     string(maindb.StatusReserved),
+		PublishAt:  sql.NullTime{Time: baseTime, Valid: true},
+		CreatedAt:  createdAt,
+		ModifiedAt: createdAt,
+	})
+	require.NoError(t, err)
+
+	// 3. public entry (should NOT be touched)
+	pub, err := e.app.MainDB().Q.CreateEntry(ctx, maindb.CreateEntryParams{
+		Title:      "Public 1",
+		Body:       "Body P",
+		Path:       "2026/01/01/3",
+		Format:     "Markdown",
+		Date:       "2026-01-01",
+		Status:     string(maindb.StatusPublic),
+		CreatedAt:  createdAt,
+		ModifiedAt: createdAt,
+	})
+	require.NoError(t, err)
+
+	t.Run("Rejects non-positive duration", func(t *testing.T) {
+		_, err := service.PostponeScheduledEntries(ctx, nil, 0)
+		require.Error(t, err)
+
+		_, err = service.PostponeScheduledEntries(ctx, nil, -time.Hour)
+		require.Error(t, err)
+	})
+
+	t.Run("Postpones only specified scheduled entry IDs and ignores non-scheduled IDs", func(t *testing.T) {
+		updated, err := service.PostponeScheduledEntries(ctx, []int64{sch1.ID, reserved.ID, pub.ID}, 7*24*time.Hour)
+		require.NoError(t, err)
+		require.Len(t, updated, 1)
+		assert.Equal(t, sch1.ID, updated[0].ID)
+
+		gotSch1, err := e.app.MainDB().Q.GetEntryById(ctx, sch1.ID)
+		require.NoError(t, err)
+		assert.True(t, gotSch1.PublishAt.Valid)
+		assert.True(t, gotSch1.PublishAt.Time.Equal(baseTime.Add(7*24*time.Hour)))
+		assert.Equal(t, sch1.Path, gotSch1.Path)
+		assert.Equal(t, sch1.Date, gotSch1.Date)
+		assert.True(t, gotSch1.CreatedAt.Equal(createdAt))
+		assert.Equal(t, string(maindb.StatusScheduled), gotSch1.Status)
+
+		// Verify APP_TZ (+09:00) is preserved in DB
+		var rawPublishAt string
+		err = e.app.MainDB().DB.QueryRow("SELECT CAST(publish_at AS TEXT) FROM entries WHERE id = ?", sch1.ID).Scan(&rawPublishAt)
+		require.NoError(t, err)
+		assert.Contains(t, rawPublishAt, "+09:00")
+
+		// sch2, reserved, pub must be unchanged
+		gotSch2, err := e.app.MainDB().Q.GetEntryById(ctx, sch2.ID)
+		require.NoError(t, err)
+		assert.True(t, gotSch2.PublishAt.Time.Equal(baseTime.Add(48*time.Hour)))
+
+		gotRes, err := e.app.MainDB().Q.GetEntryById(ctx, reserved.ID)
+		require.NoError(t, err)
+		assert.True(t, gotRes.PublishAt.Time.Equal(baseTime))
+
+		gotPub, err := e.app.MainDB().Q.GetEntryById(ctx, pub.ID)
+		require.NoError(t, err)
+		assert.False(t, gotPub.PublishAt.Valid)
+	})
+
+	t.Run("Postpones all scheduled entries when entryIDs is nil", func(t *testing.T) {
+		updated, err := service.PostponeScheduledEntries(ctx, nil, 12*time.Hour)
+		require.NoError(t, err)
+		require.Len(t, updated, 2)
+
+		gotSch1, err := e.app.MainDB().Q.GetEntryById(ctx, sch1.ID)
+		require.NoError(t, err)
+		assert.True(t, gotSch1.PublishAt.Time.Equal(baseTime.Add(7*24*time.Hour+12*time.Hour)))
+
+		gotSch2, err := e.app.MainDB().Q.GetEntryById(ctx, sch2.ID)
+		require.NoError(t, err)
+		assert.True(t, gotSch2.PublishAt.Time.Equal(baseTime.Add(48*time.Hour+12*time.Hour)))
+
+		// reserved entry is still unchanged
+		gotRes, err := e.app.MainDB().Q.GetEntryById(ctx, reserved.ID)
+		require.NoError(t, err)
+		assert.True(t, gotRes.PublishAt.Time.Equal(baseTime))
+	})
+}

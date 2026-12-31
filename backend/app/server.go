@@ -188,6 +188,8 @@ func NewServer(app *AppImpl) *echo.Echo {
 	e.GET("/admin/", app.HandleAdminIndex, app.RequireAuth)
 	e.GET("/admin/edit", app.HandleAdminEdit, app.RequireAuth)
 	e.GET("/admin/api/entries", app.HandleAdminApiEntries, app.RequireAuth)
+	e.GET("/admin/api/entries/scheduled", app.HandleAdminApiScheduledEntries, app.RequireAuth)
+	e.POST("/admin/api/entries/scheduled/postpone", app.HandleAdminApiPostponeScheduledEntries, app.RequireAuth)
 	e.GET("/admin/api/entry/:id", app.HandleAdminApiEntry, app.RequireAuth)
 	e.GET("/admin/api/jobs", app.HandleAdminApiJobs, app.RequireAuth)
 	e.GET("/admin/api/images", app.HandleAdminApiImages, app.RequireAuth)

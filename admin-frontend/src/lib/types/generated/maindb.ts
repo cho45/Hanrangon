@@ -48,6 +48,7 @@ export interface ListEntriesParams {
 }
 export interface ListEntriesAdminParams {
   cursor_id: any /* sql.NullInt64 */;
+  status: any /* sql.NullString */;
   limit: number /* int64 */;
 }
 export interface ListEntriesByCategoryParams {
@@ -70,6 +71,11 @@ export interface ListUniqueDatesParams {
   target_date: string;
   limit: number /* int64 */;
 }
+export interface PostponeScheduledEntryParams {
+  publish_at: any /* sql.NullTime */;
+  modified_at: string;
+  id: number /* int64 */;
+}
 export interface PublishEntryParams {
   path: string;
   date: string;
@@ -80,6 +86,7 @@ export interface PublishEntryParams {
 export interface SearchEntriesAdminParams {
   query: string;
   cursor_id: any /* sql.NullInt64 */;
+  status: any /* sql.NullString */;
   limit: number /* int64 */;
 }
 export interface UpdateEntryParams {

@@ -324,3 +324,65 @@ func (s *EntryService) PublishScheduledEntries(ctx context.Context) error {
 
 	return nil
 }
+
+// PostponeScheduledEntries は「公開を遅延 (scheduled)」状態のエントリの publish_at を delta 分延長する。
+// entryIDs が nil の場合は全ての scheduled エントリを対象とし、指定された場合は該当 ID の scheduled エントリのみを対象とする。
+func (s *EntryService) PostponeScheduledEntries(ctx context.Context, entryIDs []int64, delta time.Duration) ([]maindb.Entry, error) {
+	if delta <= 0 {
+		return nil, fmt.Errorf("postpone duration must be positive")
+	}
+
+	var targetIDs map[int64]struct{}
+	if entryIDs != nil {
+		targetIDs = make(map[int64]struct{}, len(entryIDs))
+		for _, id := range entryIDs {
+			targetIDs[id] = struct{}{}
+		}
+	}
+
+	now := Now()
+
+	// PublishScheduledEntries との競合を防ぐため、最初から書き込みロックを取得する
+	tx, err := s.app.MainDB().BeginImmediate(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("transaction start error: %w", err)
+	}
+	defer tx.Rollback()
+
+	qtx := tx.Q
+	entries, err := qtx.ListScheduledEntries(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list scheduled entries: %w", err)
+	}
+
+	updated := make([]maindb.Entry, 0, len(entries))
+	for _, e := range entries {
+		if targetIDs != nil {
+			if _, ok := targetIDs[e.ID]; !ok {
+				continue
+			}
+		}
+
+		base := now
+		if e.PublishAt.Valid {
+			base = e.PublishAt.Time.In(APP_TZ)
+		}
+		newPublishAt := base.Add(delta)
+
+		row, err := qtx.PostponeScheduledEntry(ctx, maindb.PostponeScheduledEntryParams{
+			ID:         e.ID,
+			PublishAt:  sql.NullTime{Time: newPublishAt, Valid: true},
+			ModifiedAt: now,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("failed to postpone entry %d: %w", e.ID, err)
+		}
+		updated = append(updated, row)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit error: %w", err)
+	}
+
+	return updated, nil
+}

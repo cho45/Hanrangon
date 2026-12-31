@@ -31,8 +31,10 @@ type Querier interface {
 	ListEntriesByIds(ctx context.Context, ids []int64) ([]Entry, error)
 	ListEntriesByYearMonthDay(ctx context.Context, arg ListEntriesByYearMonthDayParams) ([]Entry, error)
 	ListPathsByDate(ctx context.Context, date string) ([]string, error)
+	ListScheduledEntries(ctx context.Context) ([]Entry, error)
 	ListTrackbackEntries(ctx context.Context, entryID sql.NullInt64) ([]ListTrackbackEntriesRow, error)
 	ListUniqueDates(ctx context.Context, arg ListUniqueDatesParams) ([]string, error)
+	PostponeScheduledEntry(ctx context.Context, arg PostponeScheduledEntryParams) (Entry, error)
 	PublishEntry(ctx context.Context, arg PublishEntryParams) error
 	SearchEntriesAdmin(ctx context.Context, arg SearchEntriesAdminParams) ([]Entry, error)
 	UpdateEntry(ctx context.Context, arg UpdateEntryParams) (Entry, error)
