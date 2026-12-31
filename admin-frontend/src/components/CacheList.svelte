@@ -149,14 +149,14 @@
     <table>
       <thead>
         <tr>
-          <th onclick={() => toggleSort('key')} class="sortable" class:active={sortKey === 'key'}>
+          <th onclick={() => toggleSort('key')} class={['sortable', { active: sortKey === 'key' }]}>
             Key {sortKey === 'key' ? (sortOrder === 'asc' ? '↑' : '↓') : ''}
           </th>
-          <th onclick={() => toggleSort('size')} class="sortable" class:active={sortKey === 'size'}>
+          <th onclick={() => toggleSort('size')} class={['sortable', { active: sortKey === 'size' }]}>
             Size {sortKey === 'size' ? (sortOrder === 'asc' ? '↑' : '↓') : ''}
           </th>
           <th>Type</th>
-          <th onclick={() => toggleSort('created_at')} class="sortable" class:active={sortKey === 'created_at'}>
+          <th onclick={() => toggleSort('created_at')} class={['sortable', { active: sortKey === 'created_at' }]}>
             Created At {sortKey === 'created_at' ? (sortOrder === 'asc' ? '↑' : '↓') : ''}
           </th>
           <th>Actions</th>

@@ -1,6 +1,7 @@
 {
   "name": "admin-frontend",
   "version": "1.0.0",
+  "type": "module",
   "main": "index.js",
   "scripts": {
     "dev": "vite",
@@ -13,7 +14,7 @@
   "description": "",
   "dependencies": {
     "strftime": "^0.10.3",
-    "svelte": "^5.55.1"
+    "svelte": "^5.64.0"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.0.0",
@@ -22,7 +23,7 @@
     "@testing-library/user-event": "^14.6.1",
     "@types/strftime": "^0.9.8",
     "jsdom": "^29.0.1",
-    "svelte-check": "^4.4.6",
+    "svelte-check": "^4.8.2",
     "typescript": "^6.0.2",
     "vite": "^8.0.3",
     "vitest": "^4.1.2"

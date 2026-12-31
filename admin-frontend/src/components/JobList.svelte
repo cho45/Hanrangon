@@ -82,7 +82,7 @@
 {/snippet}
 
 {#snippet dependencyChip(depId: number, condition: string)}
-  {@const depJob = findJob(depId)}
+  {const depJob = $derived(findJob(depId))}
   <button class="dep-chip status-{depJob?.status || 'unknown'}" onclick={() => scrollToJob(depId)}>
     <span class="dep-id">#{depId}</span>
     {#if depJob}
@@ -123,7 +123,7 @@
       </thead>
       <tbody>
         {#each jobs as job}
-          <tr id="job-{job.id}" class:highlighted={highlightedId === job.id}>
+          <tr id="job-{job.id}" class={{ highlighted: highlightedId === job.id }}>
             <td>{job.id}</td>
             <td>
               <div class="type-uniqkey">
@@ -141,7 +141,7 @@
             <td>{@render time(job.finished_at.Time, job.finished_at.Valid)}</td>
             <td>
               {#if getDependsOn(job)}
-                {@const depInfo = getDependsOn(job)!}
+                {const depInfo = $derived(getDependsOn(job)!)}
                 <div class="depends-on">
                   <div class="strategy">{(depInfo.strategy || 'all').toUpperCase()}</div>
                   <div class="dep-list">

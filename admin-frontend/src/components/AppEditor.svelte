@@ -7,7 +7,7 @@
   import { StatusPublic, StatusDraft, StatusScheduled, StatusReserved } from '../lib/types/models';
   import type { SearchEntryResponse } from '../lib/types/generated/api';
 
-  let { id = null, onSave } = $props<{ id: string | null, onSave: (location: string) => void }>();
+  let { id = null, onSave }: { id?: string | null; onSave: (location: string) => void } = $props();
 
   const draft = new DraftStore();
   let entry: Partial<Entry> = $state({ id: undefined, title: '', body: '', status: '' });
@@ -541,8 +541,7 @@
   >
     {#each tags as tag, i}
       <div
-        class="tag-item"
-        class:selected={selectedIndex === i}
+        class={['tag-item', { selected: selectedIndex === i }]}
         role="option"
         aria-selected={selectedIndex === i}
         tabindex="-1"
@@ -620,8 +619,7 @@
       {#each searchResults as result, i}
         <div
           bind:this={searchResultItems[i]}
-          class="search-result-item"
-          class:selected={searchSelectedIndex === i}
+          class={['search-result-item', { selected: searchSelectedIndex === i }]}
           onclick={() => selectSearchResult(result)}
           onmouseenter={() => searchSelectedIndex = i}
           onkeydown={(e) => e.key === 'Enter' && selectSearchResult(result)}

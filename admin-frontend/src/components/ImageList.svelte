@@ -74,7 +74,7 @@ let total = $state(0);
     <div class="loading">読み込み中...</div>
   {:else}
     <div class="grid-container">
-      <div class="grid" class:is-loading={api.loading}>
+      <div class={['grid', { 'is-loading': api.loading }]}>
         {#each images as image (image.id)}
           <div class="image-item">
             <div class="img-container">
@@ -128,7 +128,7 @@ let total = $state(0);
     {:else if similarImages.length === 0}
       <p>類似画像は見つかりませんでした。</p>
     {:else}
-      <div class="grid similar-grid" class:is-loading={api.loading}>
+      <div class={['grid similar-grid', { 'is-loading': api.loading }]}>
         {#each similarImages as image (image.id)}
           <div class="image-item">
             <div class="img-container">

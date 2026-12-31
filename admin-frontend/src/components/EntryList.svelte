@@ -12,7 +12,7 @@
     type PostponeScheduledEntriesResponse,
   } from '../lib/types/models';
 
-  let { onEdit } = $props<{ onEdit: (id: number) => void }>();
+  let { onEdit }: { onEdit: (id: number) => void } = $props();
 
   type PostponeUnit = 'hours' | 'days' | 'weeks';
 
@@ -310,8 +310,7 @@
       {#each STATUS_OPTIONS as option}
         <button
           type="button"
-          class="filter-chip"
-          class:active={statusFilter === option.value}
+          class={['filter-chip', { active: statusFilter === option.value }]}
           aria-pressed={statusFilter === option.value}
           onclick={() => selectStatus(option.value)}
         >
@@ -333,7 +332,7 @@
     </div>
   {/if}
 
-  <div class="table-container" class:is-loading={api.loading}>
+  <div class={['table-container', { 'is-loading': api.loading }]}>
     {#if api.loading && entries.length === 0}
       <div class="loading-spinner-container">
         <div class="loading-spinner"></div>
@@ -435,8 +434,7 @@
             {#each PRESETS as preset}
               <button
                 type="button"
-                class="preset-btn"
-                class:active={Number(postponeAmount) === preset.amount && postponeUnit === preset.unit}
+                class={['preset-btn', { active: Number(postponeAmount) === preset.amount && postponeUnit === preset.unit }]}
                 onclick={() => applyPreset(preset.amount, preset.unit)}
               >
                 {preset.label}
@@ -508,9 +506,9 @@
             </thead>
             <tbody>
               {#each scheduledEntries as entry (entry.id)}
-                {@const isSelected = selectedIds.includes(entry.id)}
-                {@const postponedIso = calcPostponedIso(entry.publish_at?.Time, entry.publish_at?.Valid)}
-                <tr class:unselected={!isSelected}>
+                {const isSelected = $derived(selectedIds.includes(entry.id))}
+                {const postponedIso = $derived(calcPostponedIso(entry.publish_at?.Time, entry.publish_at?.Valid))}
+                <tr class={{ unselected: !isSelected }}>
                   <td class="col-check">
                     <input
                       type="checkbox"

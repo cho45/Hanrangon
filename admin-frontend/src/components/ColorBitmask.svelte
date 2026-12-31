@@ -78,10 +78,9 @@
           {#each [3, 2, 1, 0] as l}
             <div class="row">
               {#each [0, 1, 2, 3, 4, 5, 6, 7] as h}
-                {@const index = getBitIndex(l, h, c)}
+                {const index = $derived(getBitIndex(l, h, c))}
                 <div 
-                  class="bit" 
-                  class:active={bits[index]}
+                  class={['bit', { active: bits[index] }]}
                   style="background-color: {getOKLCH(index)}"
                   title="L={l} H={h*45} C={c}"
                 ></div>

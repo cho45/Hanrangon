@@ -90,7 +90,7 @@
 </script>
 
 <div class="admin-app">
-  <header class:is-localhost={isLocalhost}>
+  <header class={{ 'is-localhost': isLocalhost }}>
     <div class="header-left">
       <h1><a href="/admin/"><img src="/images/hanrangen-icon.svg" alt="Hanrangon" class="logo"></a></h1>
       <div class="ci-badge">
@@ -110,11 +110,11 @@
     </nav>
   </header>
 
-  <nav class="sub-nav" class:is-localhost={isLocalhost}>
+  <nav class={['sub-nav', { 'is-localhost': isLocalhost }]}>
     {#each navItems as item}
       <a 
         href={item.path} 
-        class:active={route.isActive(item)} 
+        class={{ active: route.isActive(item) }} 
         onclick={(e) => navigate(item.path, e)}
       >
         {item.label}
