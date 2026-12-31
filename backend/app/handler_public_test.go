@@ -529,6 +529,18 @@ func TestHandleDateArchive(t *testing.T) {
 			}
 		})
 	}
+
+	for _, emptyPath := range []string{"/2099/", "/2099/01/", "/2099/01/01/"} {
+		t.Run("empty "+emptyPath, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, emptyPath, nil)
+			rec := httptest.NewRecorder()
+			env.server.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusNotFound {
+				t.Errorf("path %s: want status 404, got %d", emptyPath, rec.Code)
+			}
+		})
+	}
 }
 func TestHandleCategory(t *testing.T) {
 	env := setupTest(t)
@@ -538,6 +550,7 @@ func TestHandleCategory(t *testing.T) {
 		INSERT INTO entries (title, body, formatted_body, summary, image_url, path, format, date, created_at, modified_at)
 		VALUES
 		('[test] Tagged Entry', 'Body', '', '', '', '2025/01/01/1', 'Markdown', '2025-01-01', '2025-01-01 10:00:00', '2025-01-01 10:00:00'),
+		('[a][b] Adjacent Tags', 'Body', '', '', '', '2025/01/01/2', 'Markdown', '2025-01-01', '2025-01-01 11:00:00', '2025-01-01 11:00:00'),
 		('Normal Entry', 'Body', '', '', '', '2025/01/02/1', 'Markdown', '2025-01-02', '2025-01-02 10:00:00', '2025-01-02 10:00:00')
 	`)
 	if err != nil {
@@ -564,6 +577,28 @@ func TestHandleCategory(t *testing.T) {
 	}
 	if strings.Contains(doc.Find("h2").Text(), "Normal Entry") {
 		t.Errorf("h2 tags SHOULD NOT contain normal entry")
+	}
+
+	notFoundCases := []struct {
+		name string
+		path string
+	}{
+		{"wrong case", "/TEST/"},
+		{"nonexistent", "/nonexistent/"},
+		{"percent wildcard", "/%25/"},
+		{"underscore wildcard", "/_/"},
+		{"adjacent bracket injection", "/a%5D%5Bb/"},
+	}
+	for _, tc := range notFoundCases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			rec := httptest.NewRecorder()
+			env.server.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusNotFound {
+				t.Errorf("path %s: want status 404, got %d", tc.path, rec.Code)
+			}
+		})
 	}
 }
 func TestHandleFeed(t *testing.T) {

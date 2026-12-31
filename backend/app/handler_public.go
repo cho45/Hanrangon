@@ -77,6 +77,9 @@ func (app *AppImpl) HandleDateArchive(c echo.Context) error {
 	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, "Failed to fetch entries").SetInternal(err)
 	}
+	if len(entries) == 0 {
+		return echo.NewHTTPError(http.StatusNotFound, "Entries not found")
+	}
 
 	// ETag generation and checking is handled by PageCacheMiddleware
 
@@ -268,6 +271,9 @@ func (app *AppImpl) HandleIndex(c echo.Context) error {
 func (app *AppImpl) HandleCategory(c echo.Context) error {
 	ctx := c.Request().Context()
 	category := c.Param("category")
+	if category == "" || strings.ContainsAny(category, "[]") {
+		return echo.NewHTTPError(http.StatusNotFound, "Category not found")
+	}
 
 	// ページネーションパラメータの取得
 	dateStr := c.Param("date")
@@ -288,13 +294,16 @@ func (app *AppImpl) HandleCategory(c echo.Context) error {
 	fetchLimit := limit + 1
 
 	entries, err := app.MainDB().Q.ListEntriesByCategory(ctx, maindb.ListEntriesByCategoryParams{
-		Title:      fmt.Sprintf("%%[%s]%%", category),
+		Title:      fmt.Sprintf("[%s]", category),
 		TargetDate: targetDate.Format("2006-01-02"),
 		Limit:      int64(fetchLimit),
 		Now:        sql.NullTime{Time: now, Valid: true},
 	})
 	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, "Failed to fetch entries").SetInternal(err)
+	}
+	if len(entries) == 0 {
+		return echo.NewHTTPError(http.StatusNotFound, "Category not found")
 	}
 
 	var olderPage string

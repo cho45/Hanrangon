@@ -473,7 +473,7 @@ func (q *Queries) ListEntriesAdmin(ctx context.Context, arg ListEntriesAdminPara
 
 const listEntriesByCategory = `-- name: ListEntriesByCategory :many
 SELECT id, title, body, formatted_body, summary, image_url, path, format, date, created_at, modified_at, publish_at, status FROM entries
-WHERE status = 'public' AND (publish_at IS NULL OR publish_at <= ?1) AND title LIKE ?2 AND date <= ?3
+WHERE status = 'public' AND (publish_at IS NULL OR publish_at <= ?1) AND INSTR(title, CAST(?2 AS TEXT)) > 0 AND date <= ?3
 ORDER BY date DESC, created_at ASC
 LIMIT ?4
 `

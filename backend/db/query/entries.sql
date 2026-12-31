@@ -45,7 +45,7 @@ ORDER BY year DESC, month ASC;
 
 -- name: ListEntriesByCategory :many
 SELECT * FROM entries
-WHERE status = 'public' AND (publish_at IS NULL OR publish_at <= sqlc.arg(now)) AND title LIKE sqlc.arg(title) AND date <= sqlc.arg(target_date)
+WHERE status = 'public' AND (publish_at IS NULL OR publish_at <= sqlc.arg(now)) AND INSTR(title, CAST(sqlc.arg(title) AS TEXT)) > 0 AND date <= sqlc.arg(target_date)
 ORDER BY date DESC, created_at ASC
 LIMIT sqlc.arg('limit');
 

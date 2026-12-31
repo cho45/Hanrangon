@@ -385,3 +385,53 @@ func TestPageCacheMiddleware_PurgeAll(t *testing.T) {
 	assert.Equal(t, http.StatusOK, rec4.Code)
 	assert.Equal(t, "HIT", rec4.Header().Get("X-Cache"))
 }
+
+func TestPageCacheMiddleware_DoesNotCacheNotFoundArchivesOrCategories(t *testing.T) {
+	env := setupTest(t)
+	defer env.close()
+
+	env.app.Config().PageCacheEnabled = true
+
+	_, err := env.db.Exec(`
+		INSERT INTO entries (title, body, formatted_body, summary, image_url, path, format, date, created_at, modified_at, status)
+		VALUES ('[test] Entry', 'Body', '<p>Body</p>', 'Summary', '', '2025/01/01/1', 'Markdown', '2025-01-01', '2025-01-01 10:00:00', '2025-01-01 10:00:00', 'public')
+	`)
+	require.NoError(t, err)
+
+	notFoundPaths := []string{
+		"/nonexistent/",
+		"/TEST/",
+		"/%25/",
+		"/_/",
+		"/2099/",
+		"/2099/01/",
+		"/2099/01/01/",
+	}
+
+	for _, p := range notFoundPaths {
+		req := httptest.NewRequest(http.MethodGet, p, nil)
+		rec := httptest.NewRecorder()
+		env.server.ServeHTTP(rec, req)
+
+		assert.Equal(t, http.StatusNotFound, rec.Code, "path %s should return 404", p)
+		assert.Equal(t, "", rec.Header().Get("X-Cache"), "path %s should not set X-Cache", p)
+	}
+
+	var count int64
+	require.NoError(t, env.cacheDB.QueryRow("SELECT COUNT(*) FROM cache").Scan(&count))
+	assert.Equal(t, int64(0), count, "404 responses should not be stored in cache DB")
+
+	for _, p := range []string{"/test/", "/2025/01/01/"} {
+		req1 := httptest.NewRequest(http.MethodGet, p, nil)
+		rec1 := httptest.NewRecorder()
+		env.server.ServeHTTP(rec1, req1)
+		assert.Equal(t, http.StatusOK, rec1.Code, "path %s should return 200", p)
+		assert.Equal(t, "MISS", rec1.Header().Get("X-Cache"), "path %s first request should be MISS", p)
+
+		req2 := httptest.NewRequest(http.MethodGet, p, nil)
+		rec2 := httptest.NewRecorder()
+		env.server.ServeHTTP(rec2, req2)
+		assert.Equal(t, http.StatusOK, rec2.Code, "path %s should return 200", p)
+		assert.Equal(t, "HIT", rec2.Header().Get("X-Cache"), "path %s second request should be HIT", p)
+	}
+}
